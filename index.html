@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Digit Span</title>
+    <script src="https://unpkg.com/jspsych@8.2.2"></script>
+    <script src="https://unpkg.com/@jspsych/plugin-html-keyboard-response@2.1.0"></script>
+    <script src="https://unpkg.com/@jspsych/plugin-html-button-response@2.1.0"></script>
+    <script src="https://unpkg.com/@jspsych/plugin-fullscreen@2.0.0"></script>
+    <link href="https://unpkg.com/jspsych@8.2.2/css/jspsych.css" rel="stylesheet" type="text/css" />
+
+    <style>
+        .no-cursor {
+            cursor:none;
+        }
+        h1 {
+            font-size: 36px;
+        }
+        h2 {
+            font-size: 30px;
+        }
+        p {
+            font-size: 26px;
+        }
+    </style>
+</head>
+<body></body>
+
+<script>
+    var jsPsych = initJsPsych({
+        on_finish: function() {
+            jsPsych.data.addProperties({
+                participant: id,
+                max_length: max_length,
+                mean_span: mean_span
+            });
+            var data = jsPsych.data.get().filter({task: 'response'});
+            data.localSave('csv', `DigitSpan_${id}.csv`);
+            alert("Thank you for your participation! Your data has been saved.")
+        }
+    });
+    var timeline = [];
+
+    var id;
+    do {
+        id = prompt("Please enter your participant ID:", "");
+    } while (!/^\d+$/.test(id));
+
+    var fullscreen = {
+        type: jsPsychFullscreen,
+        fullscreen_mode: true,
+    };
+    timeline.push(fullscreen);
+
+    var instructions = {
+        type: jsPsychHtmlKeyboardResponse,
+        stimulus: `
+            <h1>Welcome to this experiment!</h1>
+            <p>This experiment aims to measure your working memory capacity.</p>
+            <p>You will see a series of digits.</p>
+            <p>Please remember these digits and type them in the correct order after they disappear.</p>
+            <p>(Press the Enter key to start the test...)</p>
+        `,
+        choices: ['Enter'],
+        on_start: function() {
+            document.body.classList.add('no-cursor');
+        },
+
+    };
+    timeline.push(instructions);
+
+    var sequence_length = 3;
+    var consecutive_errors = 0;
+    var current_sequence = [];
+    var correct_response = '';
+    var input = '';
+    var i = 0;
+    var max_length = 0;
+    var mean_span = 0;
+
+    function generateDigitSequence(length) {
+        let sequence = [];
+        while (sequence.length < length) {
+            let digit = Math.floor(Math.random() * 9) + 1;; 
+            if (sequence.length <9 && !sequence.includes(digit)) { 
+                sequence.push(digit);
+            }
+            if (sequence.length >=9 && !sequence.slice(8).includes(digit)) { 
+                sequence.push(digit);
+            }
+            if (sequence.length >1 && (sequence[sequence.length-2]-sequence[sequence.length-3]) == (sequence[sequence.length-1] - sequence[sequence.length-2])) {
+                sequence = [];
+            }
+        }
+        return sequence;
+    }
+    
+    var fixation = {
+        type: jsPsychHtmlKeyboardResponse,
+        stimulus: '<div style="font-size:60px;">+</div>',
+        choices: "NO_KEYS",
+        trial_duration: 1000,
+        on_start: function() {
+            document.body.classList.add('no-cursor');
+        },
+        on_finish: function() {
+            current_sequence = generateDigitSequence(sequence_length);
+            correct_response = current_sequence.join('');
+            i = 0;
+            // console.log(current_sequence);
+        }
+    };
+
+    var show_digit = {
+        type: jsPsychHtmlKeyboardResponse,
+        stimulus: function () {
+            let html = `<div style="font-size:60px;">${current_sequence[i]}</div>`;
+            return html;
+        },
+        on_start: function() {
+            document.body.classList.add('no-cursor');
+        },
+        on_finish: function() {
+            i++;
+        },
+        choices: "NO_KEYS",
+        trial_duration: 1000,
+    };
+
+    var show_digit_sequence = {
+        timeline: [show_digit],
+        loop_function: function() {
+            return i < current_sequence.length;
+        },
+    }
+    
+
+    var response = {
+        type: jsPsychHtmlKeyboardResponse,
+        stimulus: function () {
+            var html = `
+                <h2>Please type the digit sequence and press Enter to confirm:</h2>
+                <input type="text" id="digit-input" style="font-size:40px; width: 350px;">
+            `;
+            return html;
+        },
+        choices: "NO_KEYS",
+        on_start: function() {
+            document.body.classList.remove('no-cursor');
+        },
+        on_load: function() {
+            document.getElementById('digit-input').focus();
+            document.getElementById('digit-input').addEventListener('keydown', function(event) {
+                if (event.key === 'Enter') {
+                    response = document.getElementById('digit-input').value;
+                    jsPsych.finishTrial();
+                }
+            });
+        },
+        on_finish: function(data) {
+            document.body.classList.add('no-cursor');
+            data.task = 'response'
+            data.sequence_length = sequence_length;
+            data.correct_response = correct_response;
+            data.response = response;
+            if (data.response == correct_response) {
+                data.correct = true;
+                consecutive_errors = 0;
+                sequence_length++;
+            } else {
+                data.correct = false;
+                consecutive_errors++;
+                if (consecutive_errors == 2) {
+                    sequence_length = Math.max(3, sequence_length - 1);
+                    consecutive_errors = 0;
+                }
+            }
+        },
+        post_trial_gap: 1000
+    }
+    
+
+    var trials = {
+        timeline: [fixation, show_digit_sequence, response],
+        repetitions: 14
+    };
+    timeline.push(trials);
+    
+    var results = {
+        type: jsPsychHtmlButtonResponse,
+        stimulus: function() {
+            var data = jsPsych.data.get().filter({task: 'response'});
+            max_length = data.select('sequence_length').max();
+            mean_span = 2.5;
+            for (var len = 3; len <= max_length; len++) {
+                var correct_count = data.filter({sequence_length: len, correct: true}).count();
+                var total_count = data.filter({sequence_length: len}).count();
+                if (total_count > 0) {
+                    mean_span += (correct_count / total_count);
+                }
+            }
+            mean_span = mean_span.toFixed(2);
+            return `
+                    <h1>The experiment is over!</h1>
+                    <br>
+                    <p>Thank you for your participation!</p>
+                    <p>Your test results are as follows:</p>
+                    <p>Maximum Length: ${max_length}</p>
+                    <p>Mean Span: ${mean_span}</p>
+                    `; 
+        },
+        choices: ['Exit Fullscreen and Save Data'],
+        on_start: function() {
+            document.body.classList.remove('no-cursor');
+        },
+    };
+    timeline.push(results);
+
+    var exit_fullscreen = {
+        type: jsPsychFullscreen,
+        fullscreen_mode: false,
+    }
+    timeline.push(exit_fullscreen);
+
+    jsPsych.run(timeline);
+    
+</script>
+
+</html>
